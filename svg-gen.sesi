@@ -1,12 +1,27 @@
-allow "SesiDo/build" in with {createSVG}
+allow "SesiDo/build" in with {createSVG, setModel}
+allow "helpers/providers" in with {hasProvider}
+
+let svgModel = ""
+if hasProvider("openai") { svgModel = "gpt-6.2-sol" }
+else if hasProvider("gemini") { svgModel = "gemini-helium" }
+else if hasProvider("anthropic") { svgModel = "claude-opus-5-5" }
+else { raise_error("ProviderError", "No valid provider found. Add an API key for OpenAI, Gemini, or Anthropic to your .env.") }
+setModel("SesiDo-GPT-Pro", svgModel)
 
 let fallbackDescription = "A random scene of space with planets and stars."
 let svgReq = ""
 
 if len(args) > 0 {
+    if args[1] == "max" {
+        svgModel = "gpt-6.3-astra"
+        setModel("SesiDo-GPT-Pro", svgModel)
+    }
     svgReq = args[0]
 } else {
-    show ""
+    if trim(to_lower(input("Use 6.3 Astra? (y/n): "))) == "y" {
+        svgModel = "gpt-6.3-astra"
+        setModel("SesiDo-GPT-Pro", svgModel)
+    }
     svgReq = trim(input("Please enter a description for the SVG you want to generate: "))
     if svgReq == "" {
         show "No description provided. Using fallback."

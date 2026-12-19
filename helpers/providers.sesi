@@ -1,0 +1,28 @@
+/**
+  Checks if a given provider has an API key available in the environment.
+
+  Parameters:
+  - provider: The name of the provider to check (e.g., "openai", "gemini", "anthropic")
+
+  Returns:
+  - `true` if the provider has an API key available, `false` otherwise.
+
+  Example:
+  ```sesi
+  if hasProvider("openai") {
+    show "OpenAI API key is available"
+  } else {
+    show "OpenAI API key is not available"
+  }
+  ```
+
+  Notes:
+  - This function checks for the presence of environment variables corresponding to the provider's API key.
+  - Returns `false` if the provider is not recognized or if the API key is not set.
+*/
+export fn hasProvider(provider) {
+  if provider == "openai" { return $OPENAI_API_KEY }
+  if provider == "gemini" { return $GEMINI_API_KEY }
+  if provider == "anthropic" { return $ANTHROPIC_API_KEY }
+  return false
+}
