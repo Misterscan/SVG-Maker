@@ -15,12 +15,12 @@ Place string literals and variable names sequentially inside the braces. Sesi jo
 
 ```sesi
 let name    = "Ada"
-let version = "1.9.1"
+let version = "1.9.3-beta"
 
 prompt header {"Welcome to Sesi "version". Hello, "name}
 ```
 
-`header` now holds the composed string `"Welcome to Sesi 1.9.1. Hello, Ada"`.
+`header` now holds the composed string `"Welcome to Sesi 1.9.3-beta. Hello, Ada"`.
 
 > **Rule:** Raw newlines **between elements** (outside of a string literal) inside `{ }` are a syntax error — they are treated as statement separators. Newlines that live inside a string literal are fine.
 
@@ -32,11 +32,11 @@ A prompt block is a value. Pass it to `show` like any other variable:
 
 ```sesi
 let lang = "Sesi"
-let ver  = "1.9.1"
+let ver  = "1.9.3-beta"
 
 prompt title {"Welcome to "lang ver}
 
-show title   // Welcome to Sesi 1.9.1
+show title   // Welcome to Sesi 1.9.3-beta
 ```
 
 ---
@@ -106,7 +106,7 @@ let line1 = "User: " + name + " | Role: " + role
 prompt line2 {"User: "name" | Role: "role}
 ```
 
-> **Preferred:** Avoid `+` inside `show` statements and prompt blocks. Sequential placement is idiomatic Sesi.
+> **Preferred:** Avoid `+` inside prompt blocks. Sequential placement is idiomatic Sesi.
 
 ---
 

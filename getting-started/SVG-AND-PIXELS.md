@@ -1,6 +1,6 @@
 # Drawing in Sesi
 
-`std/draw` is Sesi's built-in module for creating SVG graphics and raster pixel art — no external libraries needed.
+`std/draw` is Sesi's built-in module for creating SVG graphics and raster images — no external libraries needed.
 
 ---
 
@@ -39,6 +39,20 @@ Read [Raster text sizing and layout](#raster-text-sizing-and-layout) for sizing,
 
 ---
 
+`Draw.parse_color` and `Draw.supersample_rgba` use straight-alpha arrays with RGB in 0–255 and alpha in 0–1. Supersampling averages premultiplied samples to preserve the color of translucent edges. Multiply alpha by 255 and round it before writing it into a surface byte array.
+
+## Generating Draw Code
+
+`drawing()` returns editable Sesi source. The generated script declares a top-level canvas with literal dimensions and ends with a single PNG or SVG export. Local PNG paths supplied as references can also be placed in the scene.
+
+```sesi
+let source = drawing("gpt-6.2-sol") {width: 640, height: 360, format: "svg", filename: "status.svg"} {"A status dashboard with a measured monospace label and a gradient chart line on a canvas."}
+```
+
+ See the [Draw API reference](../docs/BUILTINS.md#drawing-functions-stddraw) for options and constants.
+
+---
+
 ## Creating and Mixing Colors
 
 These helpers return CSS color strings you can pass to SVG shapes or raster drawing functions. All numeric arguments must be finite numbers.
@@ -49,6 +63,7 @@ These helpers return CSS color strings you can pass to SVG shapes or raster draw
 | `Draw.rgba(r, g, b, a = 1)` | Creates an RGBA color. RGB uses 0–255; alpha is clamped to 0–1. |
 | `Draw.channel(n)` | Encodes a numeric component as two lowercase hex digits, clamping to 0–255 and flooring fractional values. For example, `Draw.channel(128)` returns `"80"`. |
 | `Draw.blend(a, b, t = 0.5)` | Interpolates two colors, including alpha, and returns an RGBA string. `t` is clamped to 0–1: `0` selects `a`, `1` selects `b`. |
+| `Draw.palette_ramp(t, stops)` | Samples sorted `[position, color]` pairs. It blends between neighboring stops, uses the nearest endpoint color outside the range, and returns `"transparent"` for an empty palette. |
 
 `blend` accepts the same colors as `Draw.pixel`: supported named colors, hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), and CSS `rgb(...)` or `rgba(...)` strings. Use `channel` to build hex strings: `"#" + Draw.channel(r) + Draw.channel(g) + Draw.channel(b)`.
 
@@ -64,32 +79,36 @@ Draw.rect(0, 0, 120, 80, mixed)
 Draw.save_svg("mixed-color.svg", 120, 80)
 ```
 
-Raster pixels store the supplied alpha. A later pixel call at the same position replaces the earlier color; use `blend` explicitly when you want to mix colors.
+Raster pixels store the supplied alpha. A later pixel call at the same position replaces the earlier color. For source-over compositing, call `Draw.rgba_over(front, back)` with two `[r, g, b, a]` arrays. Use 0–255 for RGB and 0–1 for alpha. It returns an unrounded RGBA array, which you can pass component by component to `Draw.rgba` before painting the pixel.
 
 ---
 
-## Procedural Textures — `Draw.noise` and `Draw.fractal`
+## Procedural Textures
 
 These functions return numeric samples in [0, 1]. Use the samples to choose colors or control shape placement.
 
 ```
 Draw.noise(x, y = 0, seed = 0)
 Draw.fractal(x, y = 0, octaves = 4, persistence = 0.5, lacunarity = 2, seed = 0)
+Draw.warped_noise(x, y, strength, seed)
 ```
 
 `noise` produces smooth 2D value noise. The same coordinates and seed always produce the same sample, including at negative coordinates. Sample fractional coordinates, such as `x / 16`, to get gradual variation between neighboring pixels.
 
 `fractal` combines several noise layers and normalizes the result. `octaves` must be an integer from 1–32. `persistence` controls how strongly later layers contribute and must be in [0, 1]. `lacunarity` multiplies the coordinates between layers and must be positive. Each layer uses `seed + layer_index`, starting at zero. All numeric arguments must be finite.
 
+`warped_noise` offsets the coordinates with seeded noise before sampling four-octave fractal noise. Increase `strength` to bend texture features more. At zero strength it samples the original coordinates with `seed + 2`.
+
 ```sesi
 allow "std/draw" in as Draw
 allow "std/math" in as Math
 
+let terrain = [[0, "#16324f"], [0.45, "#40705a"], [1, "#b7e4c7"]]
 for y = 0 to 64 {
   for x = 0 to 64 {
-    let sample = Draw.fractal(x / 16, y / 16, 4, 0.5, 2, 42)
+    let sample = Draw.warped_noise(x / 16, y / 16, 2, 42)
     let t = Math.clamp(Math.lerp(-0.1, 1.1, sample))
-    Draw.pixel(x, y, Draw.blend("#16324f", "#b7e4c7", t))
+    Draw.pixel(x, y, Draw.palette_ramp(t, terrain))
   }
 }
 Draw.save_png("terrain.png", 64, 64)
@@ -101,9 +120,52 @@ The `std/math` helpers are useful for procedural drawing:
 | --- | --- |
 | `Math.clamp(value, min = 0, max = 1)` | Bounds a finite number to the inclusive range; requires `min <= max`. |
 | `Math.lerp(a, b, t)` | Returns `(1 - t) * a + t * b`. Values of `t` outside 0–1 extrapolate. |
+| `Math.smooth(a, b, v)` | Returns a cubic smoothstep weight from 0 at `a` to 1 at `b`. Use distinct edges. Reverse them to fade from 1 to 0 as `v` increases. |
 | `Math.hash(value, seed = 0)` | Returns a deterministic hash of a number or string in [0, 1). The finite numeric seed is converted to a 32-bit integer. Useful for repeatable variation; not cryptographic. |
+| `Math.sq(x)` | Squares a number. |
+| `Math.frac(x)` | Returns `x - floor(x)`. For example, `Math.frac(-1.25)` returns `0.75`. |
+| `Math.rnd(x, y, s)` | Returns a repeatable pseudorandom value in [0, 1) for the given coordinates and seed `s`. |
+| `Math.clamp255(v)` | Floors a value and bounds it to 0–255. |
+| `Math.gauss(v)` | Returns the soft weight `exp(-v * v)`. It peaks at 1 when `v` is zero. |
+| `Math.mix(a, b, t)` | Interpolates two RGB arrays component by component and returns an unrounded RGB array. |
 
 For example, `Math.hash("tree-1", 42)` can provide a repeatable variation for a particular tree. See the [built-in function reference](../docs/BUILTINS.md#math-functions-stdmath) for more math functions.
+
+Use `Math.smooth(10, 20, distance)` as a blend weight to ease a color change in and out between 10 and 20 pixels. At 12.5 pixels the weight is `0.15625`.
+
+---
+
+## Shape Edges and Pixel Sampling
+
+Signed distances are negative inside a shape, zero at its edge, and positive outside.
+
+| Function | Description |
+| --- | --- |
+| `Draw.rounded_box_distance(x, y, half_w, half_h, radius)` | Measures the distance to a rounded rectangle centered at the local origin. Subtract the rectangle center from the sample coordinates first. The radius is clamped to the smaller half-extent. |
+| `Draw.capsule_distance(x, y, ax, ay, bx, by, radius)` | Measures the distance to a round-ended stroke between `[ax, ay]` and `[bx, by]`. Coincident endpoints give a circle. |
+| `Draw.edge_coverage(distance, width)` | Converts a signed distance to coverage in [0, 1]. Width 1 gives a one-pixel transition. A nonpositive width gives a hard edge. |
+| `Draw.supersample_rgb(x, y, sample)` | Calls a synchronous sampler at the four quarter-pixel offsets around the pixel center. The sampler returns an RGB array, and the helper averages those arrays into a CSS RGB string. |
+
+```sesi
+allow "std/draw" in as Draw
+allow "std/math" in as Math
+
+fn sample_rounded_box(x, y) {
+  let distance = Draw.rounded_box_distance(x - 16, y - 16, 10, 6, 3)
+  let coverage = Draw.edge_coverage(distance, 1)
+  return Math.mix([18, 25, 38], [95, 190, 210], coverage)
+}
+
+let edge_color = Draw.supersample_rgb(26, 16, sample_rounded_box)
+Draw.pixel(26, 16, edge_color)
+show edge_color
+```
+
+## Camera Projection and Haze
+
+`Draw.project_camera(x, y, z, center_x, center_y, focal_px, near)` maps a camera-space point to `[screen_x, screen_y, z]`. Positive Z points forward and positive Y points up. The projected screen Y decreases as camera-space Y increases. Check for `null` before indexing the result, since points at or behind the near plane are clipped. The effective near plane is at least `0.000001`.
+
+`Draw.distance_haze(surface, haze, distance, density)` returns an RGBA string by blending the surface color toward the haze color. Greater distance or density gives more haze. Negative distance and density are treated as zero.
 
 ---
 
@@ -602,16 +664,64 @@ Draw.save_png("pixel_bezier.png", 100, 100)
 
 ---
 
+### Antialiasing — `Draw.antialiasing`
+
+Call `Draw.antialiasing()` or `Draw.antialiasing(true)` to enable smooth fractional-coordinate edges for subsequent raster shapes. The renderer uses 64 subpixel samples and composites adjoining shapes within the active layer before averaging their edge coverage. Call `Draw.antialiasing(false)` to restore hard edges. The initial setting is off. Direct pixels and palette grids keep integral cells. Native pixel text does not require antialiasing.
+
+### Reusable Raster Gradients — `Draw.pixel_gradient`
+
+Define a `"linear"` or `"radial"` gradient with a name and color stops. Reference it using `"url(#name)"` in raster color arguments. Each shape independently fits the gradient to its own bounds, including raster text. Grid colors fit each scaled palette cell.
+
+```sesi
+allow "std/draw" in as Draw
+Draw.pixel_gradient("linear", "metal", [{offset: "0%", color: "#303846"}, {offset: "50%", color: "#dce6f5"}, {offset: "100%", color: "#303846"}], {x1: 0, y1: 0, x2: 1, y2: 1})
+Draw.antialiasing()
+Draw.pixel_circle(60, 60, 45, "url(#metal)")
+Draw.pixel_rect(120, 15, 90, 90, "url(#metal)")
+Draw.save_png("metal.png", 225, 120)
+```
+
+Coordinates are normalized from 0 to 1. Linear gradients default to `{x1: 0, y1: 0, x2: 1, y2: 0}`. Radial gradients default to `{cx: 0.5, cy: 0.5, r: 0.5}`. Stops accept numeric offsets from 0 to 1 or percentage strings and an optional opacity from 0 to 1.
+
+### Raster Layers — `Draw.layer`
+
+Create or select a named layer. Each layer has independent pixels. Optional `z_index`, `opacity`, and `visible` settings control the final PNG composition. The default layer is selected initially. Layer order defaults to creation order; layers with equal `z_index` also follow creation order.
+
+```sesi
+allow "std/draw" in as Draw
+Draw.layer("background", {z_index: 0})
+Draw.pixel_rect(0, 0, 200, 100, "#101522")
+Draw.layer("foreground", {z_index: 1, opacity: 0.8})
+Draw.pixel_circle(100, 50, 35, "#56d9e9")
+Draw.layer("background")
+Draw.pixel_rect(0, 40, 200, 20, "#3759ac")
+Draw.save_png("layers.png", 200, 100)
+```
+
+### Bump Mapping — `Draw.bump_map`
+
+Shade painted pixels on the current layer with a rectangular height map. The map starts at `(x, y)` and each numeric entry describes one pixel's height. Lighting preserves the original alpha channel.
+
+```sesi
+allow "std/draw" in as Draw
+Draw.pixel_rect(0, 0, 5, 5, "#808080")
+let heights = [[0, 0, 0, 0, 0], [0, 1, 1, 1, 0], [0, 1, 2, 1, 0], [0, 1, 1, 1, 0], [0, 0, 0, 0, 0]]
+Draw.bump_map(0, 0, heights, {strength: 2, angle: 135, elevation: 45, ambient: 0.4})
+Draw.save_png("relief.png", 5, 5)
+```
+
+Options default to strength `1`, angle `135` degrees clockwise from positive X, elevation `45` degrees above the surface, and ambient lighting `0.3`.
+
 ### Pixel Text — `Draw.pixel_text`
 
 Rasterizes text directly into the pixel buffer. The default `classic` face uses
 the built-in 5x7 bitmap font. All other faces (`bubble`, `impact`, `sans`,
 `light`, `serif`, `mono`, `script`, `comic`, `marker`, `wide`, `italic`, and
 `outline`) render smooth, antialiased, full-scale lettering using system fonts
-with fallbacks, so exact glyphs vary by machine.
+with fallbacks, so exact glyphs vary by machine. No antialiasing() call is needed for pixel text, only on custom typography drawn directly with the pixel buffer.
 
 ```
-Draw.pixel_text(x, y, text, color, scale = 1, font = "classic")
+Draw.pixel_text(x, y, text, color, scale = 1, font = "classic", options = {})
 ```
 
 | Parameter | Type | Description |
@@ -622,6 +732,7 @@ Draw.pixel_text(x, y, text, color, scale = 1, font = "classic")
 | `color` | `string` | Text color |
 | `scale` | `number` | Smooth faces preserve fractional scales (minimum `1`); `classic` floors to an integer (minimum `1`) |
 | `font` | `string` | Font face: `"classic"` (default), `"bubble"`, `"impact"`, `"sans"`, `"light"`, `"serif"`, `"mono"`, `"script"`, `"comic"`, `"marker"`, `"wide"`, `"italic"`, or `"outline"`. An unknown face throws an error listing the available ones |
+| `options` | `object` | Optional text customization |
 
 ```sesi
 allow "std/draw" in as Draw
@@ -638,6 +749,44 @@ Draw.pixel_text(30, 25, "Bubble Text", "#79e6ff", 12, "bubble")
 Draw.pixel_text(30, 125, "IMPACT STYLE", "#fff1d0", 12, "impact")
 Draw.save_png("font_faces.png", 900, 240)
 ```
+
+#### Custom raster typography
+
+| Option | Description |
+| --- | --- |
+| `"font-family"` | System font family and fallbacks |
+| `"font-weight"` | Numeric or named font weight |
+| `"font-style"` | Normal, italic, or oblique |
+| `"letter-spacing"` | Character spacing in pixels |
+| `"line-height"` | Line advance in pixels |
+| `"text-anchor"` | Start, middle, or end alignment |
+| `stroke` | Outline color (`"none"` disables it) |
+| `"stroke-width"` | Outline width in pixels |
+| `opacity` | Text opacity from 0 to 1 |
+
+```sesi
+allow "std/draw" in as Draw
+Draw.pixel_text(200, 30, "SESI", "#ffffff", 6, "sans", {"font-weight": 900, "letter-spacing": 3, "text-anchor": "middle", stroke: "#101522", "stroke-width": 2, opacity: 0.9})
+Draw.save_png("styled_text.png", 400, 100, "#3759ac")
+```
+
+The classic face supports spacing, alignment, line height, stroke, and opacity. Passing `"font-family"`, `"font-weight"`, or `"font-style"` with the classic face selects smooth raster text. A named pixel gradient can also be used as the text color.
+
+#### Emoji
+
+`Draw.pixel_text` supports color emoji in every face, including the default bitmap face. Emoji use a bundled Noto Color Emoji font, so they do not require an installed emoji font. Skin tones, joined profession and family sequences, flags, keycaps, and emoji variation selectors are shaped as complete graphemes.
+
+```sesi
+allow "std/draw" in as Draw
+
+Draw.pixel_text(20, 20, "Hello 😀 👩🏽‍💻 🇺🇸", "#ffffff", 6, "sans")
+Draw.pixel_text(20, 100, "BITMAP + ❤️", "#b9d8ef", 5)
+Draw.save_png("emoji-text.png", 640, 180, "#152030")
+```
+
+Bitmap letters retain their original glyphs; each emoji occupies a `7 * scale` pixel square plus the configured letter spacing. Mixed smooth text and emoji use native text shaping, with `(x, y)` at the rendered line's top-left before anchor adjustment. Emoji retain their intrinsic colors when a text color, gradient, or outline is selected. Text color alpha and the `opacity` option still apply to emoji. Explicit newlines and `line-height` work with mixed text.
+
+`Draw.text` writes SVG text and continues to use the SVG viewer's font support; it does not use the bundled raster emoji renderer.
 
 #### Raster text sizing and layout
 
@@ -695,7 +844,7 @@ Use `light` or `sans` for interface labels and `mono` for code and terminals. Th
 
 - **Width:** The `6 * scale` character advance belongs to `classic`. Smooth `mono` uses a system monospace font with fallbacks. An estimate such as `0.6 * nominal_font_size` (about 8.4px at scale `2`) needs calibration against the actual output; it is not an API guarantee. Proportional faces cannot use a fixed advance for every character. Never copy an advance from another face or scale.
 - **Whitespace:** Leading and repeated spaces are preserved for smooth faces. Pass an indented code line directly; do not also add a manual indentation offset. A string containing only whitespace paints no pixels.
-- **Baseline:** Smooth text retains its font origin and side bearings. Calls with the same Y and nominal font size share the baseline `y + font_size`; punctuation and descenders keep their normal positions. Y is the line origin, not the topmost visible pixel of each token. Prefer complete lines when possible. For colored tokens, calibrate horizontal advances for the selected font instead of copying bitmap metrics.
+- **Baseline:** Smooth text without emoji retains its font origin and side bearings. Calls with the same Y and nominal font size share the baseline `y + font_size`; punctuation and descenders keep their normal positions. Y is the line origin, not the topmost visible pixel of each token. Mixed emoji lines use the top-left origin described in [Emoji](#emoji). Prefer complete lines when possible. For colored tokens, calibrate horizontal advances for the selected font instead of copying bitmap metrics.
 - **Multiple lines:** Smooth text honors explicit newline characters, with baselines separated by `1.4 * nominal_font_size`. Blank lines retain that spacing. Choose text line breaks and panel dimensions explicitly, and check the longest label against panel edges. Increasing PNG dimensions alone does not resize existing content.
 
 ---
@@ -703,17 +852,30 @@ Use `light` or `sans` for interface labels and `mono` for code and terminals. Th
 ### Saving PNG Output — `Draw.save_png`
 
 ```
-Draw.save_png(path, width, height, background = "transparent")
+Draw.save_png(path, width, height, background = "transparent", export_layers = false)
 ```
 
-Encodes all raster pixels in the buffer to a PNG image file. Coordinates are floored to integers. A later call at the same coordinate replaces the earlier pixel color. `Draw.clear()` resets both the SVG and raster pixel buffers.
+Encodes all raster layers to a PNG image file. Default pixel coordinates are floored to integers, and direct pixel writes replace earlier colors at the same coordinate in the active layer. `Draw.clear()` resets the SVG and raster buffers, layer settings, raster gradient definitions, and antialiasing.
+
+Pass `true` as the fifth argument to also export the individual raster layers:
+
+```sesi
+allow "std/draw" in as Draw
+Draw.layer("sky", {z_index: 0})
+Draw.pixel_rect(0, 0, 200, 100, "#87ceeb")
+Draw.layer("sun glow", {z_index: 1, opacity: 0.8})
+Draw.pixel_circle(100, 50, 30, "#fff0b0")
+Draw.save_png("scene.png", 200, 100, "transparent", true)
+```
+
+This saves `scene.png`, `scene_01_sky.png`, and `scene_02_sun_glow.png`. The individual PNGs retain the full canvas dimensions, transparent backgrounds, and configured layer opacity. They are numbered from back to front, including hidden layers; an unused implicit default layer is skipped. Spaces and other filename-unsafe characters in layer names are replaced with underscores.
 
 ---
 
 ### Key Differences When Working With Full Resolutions:
 1. **Canvas Allocation**: `Draw.save_png(path, width, height, "transparent")` instructs the raster engine to write a complete width×height viewport. Any primitives placed outside that bounding box are clipped, and undefined pixels receive the specified background color (or transparency).
 2. **Scale Multipliers**:
-   - `Draw.pixel_text(x, y, text, color, scale, font)`: Smooth faces preserve fractional scales and use a nominal font size of `max(8, 7 * max(1, scale))` pixels. `classic` floors the scale to enlarge whole bitmap cells.
+   - `Draw.pixel_text(x, y, text, color, scale, font, options)`: Smooth faces preserve fractional scales and use a nominal font size of `max(8, 7 * max(1, scale))` pixels. `classic` floors the scale to enlarge whole bitmap cells.
    - `Draw.pixel_grid(grid, palette, scale)`: When using palette grids on an HD canvas, set `scale` (e.g., `32`, `64`, or `128`) so that character cells map to sizable multi-pixel blocks rather than single 1px dots.
 3. **Primitive Sizing**: Coordinates for `pixel_polygon`, `pixel_triangle`, `pixel_star`, `pixel_circle`, and `pixel_rect` must scale with the destination dimensions. Radius values of `40` to `100` and heights of `300` to `600` fill out a 720p or 1080p frame proportionally for reference.
 
@@ -821,6 +983,8 @@ Draw.rgb(r, g, b)
 Draw.rgba(r, g, b, a = 1)
 Draw.channel(n)
 Draw.blend(a, b, t = 0.5)
+Draw.palette_ramp(t, stops)
+Draw.rgba_over(front, back)
 Draw.gradient(type, id, stops, options = {})
 Draw.style(cssText)
 Draw.raw(svgCode)
@@ -828,12 +992,30 @@ Draw.raw(svgCode)
 // Procedural samples (return numbers in [0, 1])
 Draw.noise(x, y = 0, seed = 0)
 Draw.fractal(x, y = 0, octaves = 4, persistence = 0.5, lacunarity = 2, seed = 0)
+Draw.warped_noise(x, y, strength, seed)
+
+// Shape edges, camera projection, and sampling
+Draw.rounded_box_distance(x, y, half_w, half_h, radius)
+Draw.capsule_distance(x, y, ax, ay, bx, by, radius)
+Draw.edge_coverage(distance, width)
+Draw.project_camera(x, y, z, center_x, center_y, focal_px, near)
+Draw.distance_haze(surface, haze, distance, density)
+Draw.supersample_rgb(x, y, sample)
+Draw.supersample_rgba(x, y, sample)
+Draw.parse_color(color)
 
 // Math helpers for procedural drawing
 allow "std/math" in as Math
 Math.clamp(value, min = 0, max = 1)
 Math.lerp(a, b, t)
+Math.smooth(a, b, v)
 Math.hash(value, seed = 0)
+Math.sq(x)
+Math.frac(x)
+Math.rnd(x, y, s)
+Math.clamp255(v)
+Math.gauss(v)
+Math.mix(a, b, t)
 
 // Shapes (all accept optional custom attributes dictionary)
 Draw.rect(x, y, width, height, fill, options = {})
@@ -850,6 +1032,10 @@ let svg = Draw.render(width, height)
 Draw.save_svg("output.svg", width, height)
 
 // Raster pixels
+Draw.antialiasing(enabled = true)
+Draw.pixel_gradient(type, id, stops, options = {})
+Draw.layer(name = "default", options = {})
+Draw.bump_map(x, y, heights, options = {})
 Draw.pixel(x, y, color)
 Draw.pixel_grid(grid, palette, scale = 1, x = 0, y = 0)
 Draw.pixel_rect(x, y, w, h, color, filled = true)
@@ -863,8 +1049,8 @@ Draw.pixel_star(cx, cy, spikes, outerRadius, innerRadius, color, filled = true)
 Draw.pixel_ring(cx, cy, radius, thickness, color)
 Draw.pixel_arc(cx, cy, radius, startAngle, endAngle, color)
 Draw.pixel_bezier(x1, y1, cx, cy, x2, y2, color)
-Draw.pixel_text(x, y, text, color, scale = 1, font = "classic")
-Draw.save_png("output.png", width, height, "transparent")
+Draw.pixel_text(x, y, text, color, scale = 1, font = "classic", options = {})
+Draw.save_png("output.png", width, height, "transparent", false)
 ```
 
 ---
